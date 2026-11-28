@@ -15,135 +15,60 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Clone Fishstrap source
+      - name: Clone Fishstrap 3.3.1
         shell: pwsh
         run: |
           git clone --branch v3.3.1 --depth 1 --recurse-submodules https://github.com/fishstrap/fishstrap.git upstream
           if ($LASTEXITCODE -ne 0) {
-            throw "Failed to clone source."
+            throw "Clone failed"
           }
-
-      - name: Configure GNTrap branding
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          $project = "upstream/Bloxstrap/Bloxstrap.csproj"
-          $app = "upstream/Bloxstrap/App.xaml"
-
-          if (!(Test-Path $project)) {
-            throw "Project file not found."
-          }
-
-          if (!(Test-Path $app)) {
-            throw "App.xaml not found."
-          }
-
-          [xml]$xml = Get-Content $project -Raw
-
-          $assembly = $xml.SelectSingleNode("//*[local-name()='AssemblyName']")
-          if ($null -eq $assembly) {
-            throw "AssemblyName not found."
-          }
-
-          $assembly.InnerText = "GNTrap"
-
-          $product = $xml.SelectSingleNode("//*[local-name()='Product']")
-          if ($null -ne $product) {
-            $product.InnerText = "GNTrap"
-          }
-
-          $xml.Save((Resolve-Path $project))
-
-          $icon = "upstream/Bloxstrap/Bloxstrap.ico"
-
-          if (Test-Path "assets/GNTrap.ico") {
-            Copy-Item "assets/GNTrap.ico" $icon -Force
-          }
-          elseif (!(Test-Path $icon)) {
-            throw "No icon available."
-          }
-
-          $extensions = @(
-            ".xaml", ".resx", ".xml",
-            ".json", ".txt", ".md",
-            ".manifest", ".config"
-          )
-
-          Get-ChildItem upstream/Bloxstrap -Recurse -File |
-            Where-Object {
-              $extensions -contains $_.Extension.ToLower() -and
-              $_.FullName -notmatch '[\\/](bin|obj)[\\/]'
-            } |
-            ForEach-Object {
-              $content = [IO.File]::ReadAllText($_.FullName)
-              $updated = $content.Replace("Fishstrap", "GNTrap")
-
-              if ($updated -cne $content) {
-                [IO.File]::WriteAllText(
-                  $_.FullName,
-                  $updated,
-                  [Text.UTF8Encoding]::new($false)
-                )
-              }
-            }
-
-          $xaml = [IO.File]::ReadAllText($app)
-
-          $accent = @'
-          <Color x:Key="GNTrapGreenAccent">#FF00D82A</Color>
-          <SolidColorBrush x:Key="GNTrapGreenBrush" Color="{StaticResource GNTrapGreenAccent}" />
-          '@
-
-          if ($xaml -notmatch "GNTrapGreenAccent") {
-            $xaml = $xaml.Replace(
-              "</ResourceDictionary>",
-              "$accent`r`n</ResourceDictionary>"
-            )
-
-            [IO.File]::WriteAllText(
-              $app,
-              $xaml,
-              [Text.UTF8Encoding]::new($false)
-            )
-          }
-
-          Write-Host "GNTrap branding configured."
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 6.0.x
 
-      - name: Restore dependencies
+      - name: Configure GNTrap icon
+        shell: pwsh
+        run: |
+          if (Test-Path "assets/GNTrap.ico") {
+            Copy-Item "assets/GNTrap.ico" "upstream/Bloxstrap/Bloxstrap.ico" -Force
+          } else {
+            Write-Host "Using original icon."
+          }
+
+      - name: Restore
         run: dotnet restore upstream/Bloxstrap/Bloxstrap.csproj
 
-      - name: Build GNTrap
+      - name: Publish
         shell: pwsh
         run: |
           dotnet publish upstream/Bloxstrap/Bloxstrap.csproj `
-            -c Release `
-            -r win-x64 `
+            --configuration Release `
+            --runtime win-x64 `
             --self-contained true `
             -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
             -p:DebugType=None `
             -p:DebugSymbols=false `
-            -p:AssemblyName=GNTrap `
-            -o output
+            --output output
 
           if ($LASTEXITCODE -ne 0) {
-            throw "GNTrap build failed."
+            throw "Publish failed"
           }
 
-          if (!(Test-Path "output/GNTrap.exe")) {
-            throw "GNTrap.exe was not generated."
+          if (!(Test-Path "output/Bloxstrap.exe")) {
+            throw "Original executable was not generated"
           }
 
-      - name: Create ZIP
+          Rename-Item "output/Bloxstrap.exe" "GNTrap.exe"
+
+      - name: Create portable ZIP
+        shell: pwsh
         run: |
           Compress-Archive -Path output/* -DestinationPath GNTrap-win-x64.zip -Force
 
