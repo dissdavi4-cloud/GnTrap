@@ -1,0 +1,64 @@
+
+name: Build GNTrap (Windows x64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout GNTrap build recipe
+        uses: actions/checkout@v4
+
+      - name: Clone Fishstrap source v3.3.1
+        shell: pwsh
+        run: |
+          git clone --branch v3.3.1 --depth 1 --recurse-submodules https://github.com/fishstrap/fishstrap.git upstream
+          if ($LASTEXITCODE -ne 0) { throw 'Could not clone Fishstrap v3.3.1 and its submodules.' }
+
+      - name: Apply GNTrap branding and green theme
+        shell: pwsh
+        run: ./scripts/patch.ps1 -SourceDir ./upstream -LogoPath ./assets/GNTrap.ico
+
+      - name: Set up .NET 6 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 6.0.x
+
+      - name: Publish self-contained Windows executable
+        shell: pwsh
+        run: |
+          dotnet publish ./upstream/Bloxstrap/Bloxstrap.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            --output ./out
+
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
+          if (!(Test-Path ./out/GNTrap.exe)) { throw 'GNTrap.exe was not produced.' }
+
+      - name: Package portable build
+        shell: pwsh
+        run: |
+          Compress-Archive -Path ./out/* -DestinationPath ./GNTrap-win-x64.zip -Force
+
+      - name: Upload GNTrap executable and portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: GNTrap-win-x64
+          path: |
+            out/GNTrap.exe
+            GNTrap-win-x64.zip
+          if-no-files-found: error
