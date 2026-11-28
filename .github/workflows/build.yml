@@ -1,5 +1,5 @@
 
-name: Build GNTrap Windows x64
+name: GNTrap - Windows Build
 
 on:
   workflow_dispatch:
@@ -12,58 +12,62 @@ permissions:
 
 jobs:
   build:
+    name: Compile GNTrap x64
     runs-on: windows-latest
     timeout-minutes: 45
 
     steps:
-      - name: Checkout GNTrap package
+      - name: Checkout GNTrap
         uses: actions/checkout@v4
 
-      - name: Verify package files
+      - name: Validate GNTrap files
         shell: pwsh
         run: |
-          $files = @(
+          $required = @(
             "scripts/patch.ps1",
-            "assets/GNTrap.ico",
-            "assets/GNTrap.png"
+            "assets/GNTrap.ico"
           )
 
-          foreach ($file in $files) {
+          foreach ($file in $required) {
             if (!(Test-Path $file)) {
-              throw "Missing required file: $file"
+              throw "Missing file: $file"
             }
           }
 
       - name: Download Fishstrap source
         shell: pwsh
         run: |
-          git clone --branch v3.3.1 --depth 1 --recursive https://github.com/fishstrap/fishstrap.git upstream
+          git clone --branch v3.3.1 --depth 1 --recurse-submodules https://github.com/fishstrap/fishstrap.git upstream
 
           if ($LASTEXITCODE -ne 0) {
-            throw "Source download failed."
+            throw "Fishstrap download failed"
           }
 
           git -C upstream submodule update --init --recursive
 
           if ($LASTEXITCODE -ne 0) {
-            throw "Submodule download failed."
+            throw "Submodule initialization failed"
           }
 
           if (!(Test-Path "upstream/wpfui/src/Wpf.Ui/Wpf.Ui.csproj")) {
-            throw "Wpf.Ui dependency is missing."
+            throw "Wpf.Ui dependency missing"
           }
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          global-json-file: upstream/global.json
+          dotnet-version: 6.0.428
 
-      - name: Apply GNTrap branding
+      - name: Apply GNTrap modifications
         shell: pwsh
         run: |
           ./scripts/patch.ps1 `
             -SourceDir ./upstream `
             -LogoPath ./assets/GNTrap.ico
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "GNTrap patch failed"
+          }
 
       - name: Restore dependencies
         shell: pwsh
@@ -71,58 +75,69 @@ jobs:
           dotnet restore ./upstream/Fishstrap.sln
 
           if ($LASTEXITCODE -ne 0) {
-            throw "Dependency restore failed."
+            throw "Restore failed"
           }
 
-      - name: Compile GNTrap
+      - name: Compile solution
         shell: pwsh
         run: |
           dotnet build ./upstream/Fishstrap.sln `
-            --configuration Release `
+            -c Release `
             --no-restore
 
           if ($LASTEXITCODE -ne 0) {
-            throw "Compilation failed."
+            throw "Compilation failed"
           }
 
-      - name: Publish Windows x64
+      - name: Publish GNTrap x64
         shell: pwsh
         run: |
-          dotnet publish ./upstream/Bloxstrap/Bloxstrap.csproj `
-            --configuration Release `
-            --runtime win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:DebugType=None `
-            -p:DebugSymbols=false `
-            --output ./publish
+          dotnet publish ./upstream/Bloxstrap `
+            /p:PublishProfile=Publish-x64
 
           if ($LASTEXITCODE -ne 0) {
-            throw "GNTrap publishing failed."
+            throw "Publish failed"
           }
 
-          if (!(Test-Path "./publish/GNTrap.exe")) {
-            throw "GNTrap.exe was not generated."
+      - name: Prepare final executable
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem `
+            "./upstream/Bloxstrap/bin/Release" `
+            -Filter "GNTrap.exe" `
+            -Recurse -File |
+            Select-Object -First 1
+
+          if (!$exe) {
+            throw "GNTrap.exe was not generated"
+          }
+
+          $dist = "./dist"
+          New-Item -ItemType Directory -Force $dist | Out-Null
+
+          Copy-Item "$($exe.Directory.FullName)/*" $dist -Recurse -Force
+
+          if (!(Test-Path "$dist/GNTrap.exe")) {
+            throw "Final executable missing"
           }
 
       - name: Create portable ZIP
         shell: pwsh
         run: |
           Compress-Archive `
-            -Path ./publish/* `
-            -DestinationPath ./GNTrap-win-x64.zip `
+            -Path "./dist/*" `
+            -DestinationPath "./GNTrap-Windows-x64.zip" `
             -Force
 
-          if (!(Test-Path "./GNTrap-win-x64.zip")) {
-            throw "ZIP creation failed."
+          if (!(Test-Path "./GNTrap-Windows-x64.zip")) {
+            throw "ZIP creation failed"
           }
 
-      - name: Upload final GNTrap
+      - name: Upload GNTrap
         uses: actions/upload-artifact@v4
         with:
           name: GNTrap-Windows-x64
           path: |
-            publish/GNTrap.exe
-            GNTrap-win-x64.zip
+            dist/GNTrap.exe
+            GNTrap-Windows-x64.zip
           if-no-files-found: error
